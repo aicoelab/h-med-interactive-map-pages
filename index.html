@@ -941,7 +941,7 @@ function routeIdFor(zoneId) {
 function positionRoute() {
   const step = activeRoute?.steps.find(item => item.level === state.level);
   mapRoute.toggleAttribute("hidden", !step || !renderEngine || !camera);
-  if (mapRoute.hasAttribute("hidden")) return;
+  if (mapRoute.hasAttribute("hidden")) return [];
   const points = step.points.map(project);
   const path = "M" + points.map(point => point.join(" ")).join(" L");
   routePath.setAttribute("d", path);
@@ -958,7 +958,7 @@ function positionRoute() {
   });
   const total = segments.reduce((sum, segment) => sum + segment.length, 0);
   routeArrow.setAttribute("d", "");
-  if (total < 32) return;
+  if (total < 32) return points;
   let distance = total * .63;
   for (const { fromX, fromY, dx, dy, length } of segments) {
     if (length > 0 && distance <= length) {
@@ -973,6 +973,7 @@ function positionRoute() {
     }
     distance -= length;
   }
+  return points;
 }
 
 function updateRoutePanel() {
@@ -1046,9 +1047,23 @@ function overlapArea(left, top, width, height, [minX, minY, maxX, maxY]) {
   return horizontal * vertical;
 }
 
-function positionMapLabels() {
+function routeClearance(points) {
+  const boxes = [];
+  for (const [index, [x, y]] of points.entries()) {
+    const [previousX, previousY] = points[index - 1] ?? [x, y];
+    const steps = clamp(Math.ceil(Math.hypot(x - previousX, y - previousY) / 8), 1, 150);
+    for (let sample = 1; sample <= steps; sample++) {
+      const sampleX = previousX + (x - previousX) * sample / steps;
+      const sampleY = previousY + (y - previousY) * sample / steps;
+      boxes.push([sampleX - 7, sampleY - 7, sampleX + 7, sampleY + 7]);
+    }
+  }
+  return boxes;
+}
+
+function positionMapLabels(routeBoxes = []) {
   if (!labelButtons.size) return;
-  const blocked = overlayBounds(overlayControls);
+  const blocked = [...overlayBounds(overlayControls), ...routeBoxes];
   for (const [id, marker] of labelButtons) {
     const zone = zones.get(id);
     marker.hidden = !renderEngine || !camera || !zoneIsVisible(zone);
@@ -1066,12 +1081,19 @@ function positionMapLabels() {
       [x - width - 12, y - height / 2], [x + 12, y - height / 2]
     ];
     if (!activeRoute || zone.id !== kioskId) ideals.unshift([x - 15, y - height / 2]);
+    if (routeBoxes.length) {
+      ideals.push(
+        [x - width - 34, y - height / 2, 22], [x + 34, y - height / 2, 22],
+        [x - width - 22, y - height - 14, 17], [x + 22, y - height - 14, 17],
+        [x - width - 22, y + 14, 17], [x + 22, y + 14, 17]
+      );
+    }
     let best;
     let lowest = Infinity;
-    for (const [left, top] of ideals) {
+    for (const [left, top, distancePenalty = 0] of ideals) {
       const placedX = clamp(left, inset, Math.max(inset, camera.width - width - inset));
       const placedY = clamp(top, inset, Math.max(inset, camera.height - height - inset));
-      const cost = Math.hypot(placedX - left, placedY - top) +
+      const cost = distancePenalty + Math.hypot(placedX - left, placedY - top) +
         blocked.reduce((sum, rect) => sum + overlapArea(placedX, placedY, width, height, rect) * 2, 0);
       if (cost < lowest) {
         lowest = cost;
@@ -1085,7 +1107,7 @@ function positionMapLabels() {
   }
 }
 
-function positionCard() {
+function positionCard(routeBoxes = []) {
   const zone = zones.get(hovered ?? selected);
   card.hidden = !renderEngine || !zone || !camera || drawing;
   leader.setAttribute("hidden", "");
@@ -1134,7 +1156,8 @@ function positionCard() {
   function placementCost([cardX, cardY]) {
     const overlap = rect => overlapArea(cardX, cardY, width, height, rect);
     let penalty = occupied.reduce((cost, rect) => cost + overlap(rect) / 18, 0)
-      + controls.reduce((cost, rect) => cost + overlap(rect) * 2, 0);
+      + controls.reduce((cost, rect) => cost + overlap(rect) * 2, 0)
+      + routeBoxes.reduce((cost, rect) => cost + overlap(rect), 0);
     if (data.schematic && state.level === 0 && y > camera.height * .53 && cardY < y + 8) penalty += 35;
     const distance = Math.hypot(clamp(x, cardX, cardX + width) - x, clamp(y, cardY, cardY + height) - y);
     return penalty + distance + Math.max(0, 22 - distance) * 12;
@@ -1180,9 +1203,9 @@ function scheduleDraw(reframe = false) {
     }
     pointerRequest = null;
     renderEngine?.draw(false);
-    positionRoute();
-    positionMapLabels();
-    positionCard();
+    const routeBoxes = routeClearance(positionRoute());
+    positionMapLabels(routeBoxes);
+    positionCard(routeBoxes);
     updateScale();
     updateButtons();
   });
