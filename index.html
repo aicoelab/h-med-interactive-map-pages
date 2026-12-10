@@ -1364,7 +1364,6 @@ function beginRoute() {
   if (!target) return;
   const steps = routes.get(target);
   activeRoute = { target, steps };
-  setView("top");
   setFloor(steps[0].level);
   routePanel.focus({ preventScroll: true });
 }
