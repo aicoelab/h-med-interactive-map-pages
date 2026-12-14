@@ -1361,6 +1361,11 @@ function touchPair() {
     span: Math.hypot(dx, dy), angle: Math.atan2(dy, dx) };
 }
 
+function resetTouchRotation() {
+  const isTouchPair = pointers.size === 2 && [...pointers.values()].every(pointer => pointer.type === "touch");
+  touchRotation = isTouchPair ? { pair: touchPair(), pending: 0 } : null;
+}
+
 function applyTouchRotation() {
   if (!touchRotation) return;
   const previous = touchRotation.pair;
@@ -1470,8 +1475,7 @@ canvas.addEventListener("pointerdown", event => {
     button: event.button, type: event.pointerType });
   canvas.setPointerCapture(event.pointerId);
   if (pointers.size > 1) {
-    touchRotation = pointers.size === 2 && [...pointers.values()].every(pointer => pointer.type === "touch")
-      ? { pair: touchPair(), pending: 0 } : null;
+    resetTouchRotation();
     touchConsumed = true;
     drawing = true;
     clearHover();
@@ -1518,8 +1522,8 @@ function finishPointer(event, cancelled) {
   if (!pointer) return;
   const wasDrag = drawing || touchConsumed;
   if (!cancelled) applyTouchRotation();
-  touchRotation = null;
   pointers.delete(event.pointerId);
+  resetTouchRotation();
   if (!pointers.size) drawing = false;
   if (!cancelled && !wasDrag && pointer.button === 0) {
     const { x, y } = canvasPoint(event);
