@@ -1467,7 +1467,9 @@ canvas.addEventListener("pointermove", event => {
   } else {
     if (!drawing && Math.hypot(point.x - pointer.startX, point.y - pointer.startY) <= 4) return;
     drawing = true;
-    if (event.shiftKey || pointer.button === 1 || pointer.button === 2 || state.view === "top") pan(dx, dy);
+    const shouldPan = event.pointerType === "touch" || state.view === "top" ||
+      event.shiftKey || pointer.button === 1 || pointer.button === 2;
+    if (shouldPan) pan(dx, dy);
     else orbit(dx, dy);
   }
   clearHover();
