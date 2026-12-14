@@ -385,7 +385,7 @@
   <main class="workspace" aria-label="Карта здания">
     <section class="map" aria-label="Трёхмерная схема">
       <canvas id="map-canvas" tabindex="0" aria-label="Интерактивная 3D-карта здания" aria-describedby="canvas-help">Для просмотра карты нужен браузер с поддержкой WebGL.</canvas>
-      <p class="visually-hidden" id="canvas-help">На сенсорном экране сдвигайте карту одним пальцем и меняйте масштаб двумя. С клавиатуры можно поменять ракурс стрелками и масштаб клавишами плюс и минус. Чтобы выбрать объект, откройте список кнопкой «Объекты».</p>
+      <p class="visually-hidden" id="canvas-help">На сенсорном экране сдвигайте карту одним пальцем, вращайте двумя и меняйте масштаб щипком. С клавиатуры можно поменять ракурс стрелками и масштаб клавишами плюс и минус. Чтобы выбрать объект, откройте список кнопкой «Объекты».</p>
       <svg id="map-route" aria-hidden="true" hidden>
         <path id="route-halo" fill="none" stroke="#fff" stroke-width="8.5"/>
         <path id="route-path" fill="none" stroke="#2468ce" stroke-width="4.8"/>
@@ -443,6 +443,7 @@
             <p class="plan-note" id="plan-note" hidden></p>
             <div class="sidebar-footer">
               <p><kbd>Перетаскивание пальцем</kbd> · сдвиг</p>
+              <p><kbd>Поворот двумя пальцами</kbd> · вращение</p>
               <p><kbd>Перетаскивание мышью</kbd> · вращение в 3D</p>
               <p><kbd>Колесо или щипок</kbd> · масштаб</p>
               <p><kbd>Shift + перетаскивание</kbd> · сдвиг</p>
@@ -633,6 +634,7 @@ let drawing = false;
 let pickDirty = true;
 let camera = null;
 let touchConsumed = false;
+let touchRotation = null;
 let pointerRequest = null;
 let renderEngine = null;
 
@@ -1199,6 +1201,7 @@ function scheduleDraw(reframe = false) {
   if (frame) return;
   frame = requestAnimationFrame(() => {
     frame = 0;
+    applyTouchRotation();
     if (pointerRequest && !drawing && renderEngine) {
       hovered = renderEngine.pick(pointerRequest.x, pointerRequest.y);
     }
@@ -1352,7 +1355,34 @@ function canvasPoint(event) {
 
 function touchPair() {
   const [first, second] = pointers.values();
-  return { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2, span: Math.hypot(first.x - second.x, first.y - second.y) };
+  const dx = second.x - first.x;
+  const dy = second.y - first.y;
+  return { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2,
+    span: Math.hypot(dx, dy), angle: Math.atan2(dy, dx) };
+}
+
+function applyTouchRotation() {
+  if (!touchRotation) return;
+  const previous = touchRotation.pair;
+  const current = touchPair();
+  touchRotation.pair = current;
+  if (Math.min(previous.span, current.span) < 24) {
+    touchRotation.pending = 0;
+    return;
+  }
+  const change = current.angle - previous.angle;
+  let turn = Math.atan2(Math.sin(change), Math.cos(change));
+  if (touchRotation.pending !== null) {
+    const threshold = Math.PI / 30;
+    touchRotation.pending += turn;
+    if (Math.abs(touchRotation.pending) <= threshold) return;
+    turn = touchRotation.pending - Math.sign(touchRotation.pending) * threshold;
+    touchRotation.pending = null;
+  }
+  if (turn === 0) return;
+  state.azimuth += turn;
+  if (state.view !== "top") state.view = null;
+  updateCamera();
 }
 
 function beginRoute() {
@@ -1436,9 +1466,12 @@ canvas.addEventListener("pointerdown", event => {
   if (event.pointerType === "mouse" && event.button > 2) return;
   if (!pointers.size) touchConsumed = false;
   const point = canvasPoint(event);
-  pointers.set(event.pointerId, { ...point, startX: point.x, startY: point.y, button: event.button });
+  pointers.set(event.pointerId, { ...point, startX: point.x, startY: point.y,
+    button: event.button, type: event.pointerType });
   canvas.setPointerCapture(event.pointerId);
   if (pointers.size > 1) {
+    touchRotation = pointers.size === 2 && [...pointers.values()].every(pointer => pointer.type === "touch")
+      ? { pair: touchPair(), pending: 0 } : null;
     touchConsumed = true;
     drawing = true;
     clearHover();
@@ -1484,6 +1517,8 @@ function finishPointer(event, cancelled) {
   const pointer = pointers.get(event.pointerId);
   if (!pointer) return;
   const wasDrag = drawing || touchConsumed;
+  if (!cancelled) applyTouchRotation();
+  touchRotation = null;
   pointers.delete(event.pointerId);
   if (!pointers.size) drawing = false;
   if (!cancelled && !wasDrag && pointer.button === 0) {
