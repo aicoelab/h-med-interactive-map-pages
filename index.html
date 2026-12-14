@@ -384,8 +384,8 @@
 <body>
   <main class="workspace" aria-label="Карта здания">
     <section class="map" aria-label="Трёхмерная схема">
-      <canvas id="map-canvas" tabindex="0" aria-label="Вращаемая 3D-модель культурного центра" aria-describedby="canvas-help">Для просмотра карты нужен браузер с поддержкой WebGL.</canvas>
-      <p class="visually-hidden" id="canvas-help">Поменяйте ракурс стрелками, измените масштаб клавишами плюс и минус. Чтобы выбрать объект, откройте список кнопкой «Объекты».</p>
+      <canvas id="map-canvas" tabindex="0" aria-label="Интерактивная 3D-карта здания" aria-describedby="canvas-help">Для просмотра карты нужен браузер с поддержкой WebGL.</canvas>
+      <p class="visually-hidden" id="canvas-help">На сенсорном экране сдвигайте карту одним пальцем и меняйте масштаб двумя. С клавиатуры можно поменять ракурс стрелками и масштаб клавишами плюс и минус. Чтобы выбрать объект, откройте список кнопкой «Объекты».</p>
       <svg id="map-route" aria-hidden="true" hidden>
         <path id="route-halo" fill="none" stroke="#fff" stroke-width="8.5"/>
         <path id="route-path" fill="none" stroke="#2468ce" stroke-width="4.8"/>
@@ -442,7 +442,8 @@
             <p class="note" id="exterior-note" hidden>Откройте этаж, чтобы посмотреть план и выбрать помещение.</p>
             <p class="plan-note" id="plan-note" hidden></p>
             <div class="sidebar-footer">
-              <p><kbd>Перетаскивание</kbd> · вращение</p>
+              <p><kbd>Перетаскивание пальцем</kbd> · сдвиг</p>
+              <p><kbd>Перетаскивание мышью</kbd> · вращение в 3D</p>
               <p><kbd>Колесо или щипок</kbd> · масштаб</p>
               <p><kbd>Shift + перетаскивание</kbd> · сдвиг</p>
             </div>
