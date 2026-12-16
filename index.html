@@ -521,7 +521,7 @@
   <main class="workspace" aria-label="Карта здания">
     <section class="map" aria-label="Трёхмерная схема">
       <canvas id="map-canvas" tabindex="0" aria-label="Интерактивная 3D-карта здания" aria-describedby="canvas-help">Для просмотра карты нужен браузер с поддержкой WebGL.</canvas>
-      <p class="visually-hidden" id="canvas-help">На сенсорном экране сдвигайте карту одним пальцем, вращайте двумя и меняйте масштаб щипком. С клавиатуры можно поменять ракурс стрелками и масштаб клавишами плюс и минус. Чтобы выбрать объект, откройте список кнопкой «Объекты».</p>
+      <p class="visually-hidden" id="canvas-help">Сдвигайте карту одним пальцем. Ведите два пальца вверх или вниз для наклона, влево или вправо для поворота. Меняйте масштаб щипком. С клавиатуры можно поменять ракурс стрелками и масштаб клавишами плюс и минус. Чтобы выбрать объект, откройте список кнопкой «Объекты».</p>
       <canvas id="plan-labels" aria-hidden="true" hidden></canvas>
       <svg id="map-route" aria-hidden="true" hidden>
         <path id="route-halo" fill="none" stroke="#fff" stroke-width="8.5"/>
@@ -603,7 +603,8 @@
             <p class="plan-note" id="plan-note" hidden></p>
             <div class="sidebar-footer">
               <p><kbd>Перетаскивание пальцем</kbd> · сдвиг</p>
-              <p><kbd>Поворот двумя пальцами</kbd> · вращение</p>
+              <p><kbd>Два пальца вверх или вниз</kbd> · наклон</p>
+              <p><kbd>Два пальца влево или вправо</kbd> · поворот</p>
               <p><kbd>Перетаскивание мышью</kbd> · вращение в 3D</p>
               <p><kbd>Колесо или щипок</kbd> · масштаб</p>
               <p><kbd>Shift + перетаскивание</kbd> · сдвиг</p>
@@ -834,7 +835,7 @@ let drawing = false;
 let pickDirty = true;
 let camera = null;
 let touchConsumed = false;
-let touchRotation = null;
+let pairGesture = null;
 let pointerRequest = null;
 let renderEngine = null;
 
@@ -1354,7 +1355,8 @@ function updateCamera() {
   let fitAcross = Math.abs(right[0]) * bounds.width + Math.abs(right[1]) * bounds.depth;
   let fitVertically = Math.abs(up[0]) * bounds.width + Math.abs(up[1]) * bounds.depth + Math.abs(up[2]) * bounds.height;
   let adjustX = 0, adjustY = 0;
-  if ((bounds.frame === "clinic" || bounds.frame === "visitor") && planEnvelope.length && state.elevation < twoD - .01) {
+  // Use one continuous fit for the visitor map, including a tilt from straight overhead.
+  if ((bounds.frame === "visitor" || (bounds.frame === "clinic" && state.elevation < twoD - .01)) && planEnvelope.length) {
     const span = axis => {
       const proj = planEnvelope.map(([x, y]) =>
         (x - bounds.center[0]) * axis[0] + (y - bounds.center[1]) * axis[1]);
@@ -1857,7 +1859,7 @@ function scheduleDraw(reframe = false) {
   if (frame) return;
   frame = requestAnimationFrame(now => {
     frame = 0;
-    applyTouchRotation();
+    applyTouchPair();
     if (cutMotion) advanceCut(now);
     if (pointerRequest && !drawing && renderEngine && !cutMotion) {
       hovered = renderEngine.pick(pointerRequest.x, pointerRequest.y);
@@ -2113,35 +2115,43 @@ function touchPair() {
   const dx = second.x - first.x;
   const dy = second.y - first.y;
   return { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2,
-    span: Math.hypot(dx, dy), angle: Math.atan2(dy, dx) };
+    dx, dy, span: Math.hypot(dx, dy) };
 }
 
-function resetTouchRotation() {
-  const isTouchPair = pointers.size === 2 && [...pointers.values()].every(pointer => pointer.type === "touch");
-  touchRotation = isTouchPair ? { pair: touchPair(), pending: 0 } : null;
+function resetTouchPair() {
+  const pair = pointers.size === 2 && [...pointers.values()].every(p => p.type === "touch");
+  pairGesture = pair ? { previous: touchPair(), mode: 0 } : null;
 }
 
-function applyTouchRotation() {
-  if (!touchRotation) return;
-  const previous = touchRotation.pair;
+// Keep this classification in sync with GestureCamera. Compare the motion of
+// the midpoint with the relative finger motion, sampled once per frame. A
+// moving finger and a stationary one can still perform an asymmetric pinch.
+const TURN = 1, TILT = 2, PINCH = 3;
+function pairMode(previous, current, dx, dy) {
+  const travel = Math.max(Math.abs(dx), Math.abs(dy));
+  const relative = Math.hypot(current.dx - previous.dx, current.dy - previous.dy) / 2;
+  if (travel >= 6 && travel > relative * 1.15) return Math.abs(dx) > Math.abs(dy) ? TURN : TILT;
+  const threshold = relative > travel * 1.15 ? 8 : 18;
+  return Math.abs(current.span - previous.span) >= threshold ? PINCH : 0;
+}
+
+function applyTouchPair() {
+  if (!pairGesture) return;
+  const previous = pairGesture.previous;
   const current = touchPair();
-  touchRotation.pair = current;
-  if (Math.min(previous.span, current.span) < 24) {
-    touchRotation.pending = 0;
-    return;
+  const dx = current.x - previous.x, dy = current.y - previous.y;
+  if (!pairGesture.mode) pairGesture.mode = pairMode(previous, current, dx, dy);
+  if (!pairGesture.mode) return;
+  pairGesture.previous = current;
+  if (pairGesture.mode === PINCH) {
+    if (previous.span < 1 || current.span < 1 || previous.span === current.span) return;
+    state.zoom = clamp(state.zoom * current.span / previous.span, .48, maxZoom);
+  } else {
+    const gain = Math.min(1, 650 / Math.min(camera.width, camera.height));
+    if (pairGesture.mode === TURN) state.azimuth -= dx * .008 * gain;
+    else state.elevation = clamp(state.elevation + dy * .007 * gain, .19, twoD);
+    state.view = state.elevation === twoD ? "top" : null;
   }
-  const change = current.angle - previous.angle;
-  let turn = Math.atan2(Math.sin(change), Math.cos(change));
-  if (touchRotation.pending !== null) {
-    const threshold = Math.PI / 30;
-    touchRotation.pending += turn;
-    if (Math.abs(touchRotation.pending) <= threshold) return;
-    turn = touchRotation.pending - Math.sign(touchRotation.pending) * threshold;
-    touchRotation.pending = null;
-  }
-  if (turn === 0) return;
-  state.azimuth += turn;
-  if (state.view !== "top") state.view = null;
   updateCamera();
 }
 
@@ -2265,7 +2275,7 @@ canvas.addEventListener("pointerdown", event => {
     button: event.button, type: event.pointerType });
   canvas.setPointerCapture(event.pointerId);
   if (pointers.size > 1) {
-    resetTouchRotation();
+    resetTouchPair();
     touchConsumed = true;
     drawing = true;
     clearHover();
@@ -2281,18 +2291,11 @@ canvas.addEventListener("pointermove", event => {
     }
     return;
   }
-  const previous = pointers.size === 2 ? touchPair() : null;
   const dx = point.x - pointer.x;
   const dy = point.y - pointer.y;
   pointer.x = point.x;
   pointer.y = point.y;
-  if (pointers.size >= 2) {
-    if (pointers.size === 2 && previous.span > 0) {
-      const current = touchPair();
-      pan(current.x - previous.x, current.y - previous.y);
-      state.zoom = clamp(state.zoom * current.span / previous.span, .48, maxZoom);
-    }
-  } else {
+  if (pointers.size === 1) {
     if (!drawing && Math.hypot(point.x - pointer.startX, point.y - pointer.startY) <= 4) return;
     drawing = true;
     const shouldPan = event.pointerType === "touch" || state.view === "top" ||
@@ -2301,7 +2304,7 @@ canvas.addEventListener("pointermove", event => {
     else orbit(dx, dy);
   }
   clearHover();
-  scheduleDraw(true);
+  scheduleDraw(pointers.size === 1);
 });
 canvas.addEventListener("pointerleave", () => {
   if (!pointers.size) clearHover();
@@ -2311,9 +2314,9 @@ function finishPointer(event, cancelled) {
   const pointer = pointers.get(event.pointerId);
   if (!pointer) return;
   const wasDrag = drawing || touchConsumed;
-  if (!cancelled) applyTouchRotation();
+  if (!cancelled) applyTouchPair();
   pointers.delete(event.pointerId);
-  resetTouchRotation();
+  resetTouchPair();
   if (!pointers.size) drawing = false;
   if (!cancelled && !wasDrag && pointer.button === 0) {
     const { x, y } = canvasPoint(event);
