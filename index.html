@@ -478,6 +478,34 @@
     box-shadow: 0 8px 25px #29436522, 0 1px 4px #29436516;
   }
   .room-card.is-preview { pointer-events: none; }
+  .room-card.is-docked {
+    left: var(--left);
+    bottom: var(--bottom);
+    width: 338px;
+    max-width: calc(100% - var(--left) - var(--right) - 54px);
+    z-index: 2;
+    background: white;
+    overflow-wrap: break-word;
+  }
+  .room-card.is-docked .room-description {
+    height: 74px;
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+  }
+  .room-card.is-docked .room-description > div { margin: auto 0; flex: none; }
+  .room-card.is-docked dl { display: block; margin: 3px 0 0; padding: 0; border: 0; line-height: 1.16; }
+  .room-card.is-docked dl div, .room-card.is-docked dt, .room-card.is-docked dd {
+    display: inline;
+    font-size: .82rem;
+  }
+  .room-card.is-docked dt::after { content: " — "; }
+  .room-card.is-docked dl div + div::before { content: " · "; }
+  @media (max-width: 390px) {
+    .room-card.is-docked { padding: 10px 12px 12px; }
+    .room-card.is-docked .room-description { height: 84px; }
+    .room-card.is-docked h2 { font-size: 1rem; }
+  }
   .room-card h2 { margin: 0 28px 3px 0; font-size: 1.07rem; font-weight: 700; line-height: 1.2; }
   .room-card p { margin: 0; color: var(--blue); font-size: .82rem; font-weight: 600; line-height: 1.25; }
   .room-card dl { display: grid; gap: 7px; margin: 12px 0 0; padding-top: 10px; border-top: 1px solid #e7edf4; }
@@ -918,9 +946,13 @@
         <button type="button" class="icon-button close-card" id="close-card" aria-label="Закрыть карточку" title="Закрыть карточку">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
         </button>
-        <h2 id="room-name"></h2>
-        <p id="room-kind"></p>
-        <dl id="room-details"></dl>
+        <div class="room-description">
+          <div>
+            <h2 id="room-name"></h2>
+            <p id="room-kind"></p>
+            <dl id="room-details"></dl>
+          </div>
+        </div>
         <button type="button" class="route-action" id="route-start" hidden>
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="18" r="2"/><circle cx="19" cy="6" r="2"/><path d="M7 18h7a3 3 0 0 0 0-6h-4a3 3 0 0 1 0-6h7"/></svg>
           <span id="route-start-label">Построить маршрут</span>
@@ -1507,6 +1539,16 @@ const roomPins = (function createRoomPins() {
     visible.clear();
     bounds.length = 0;
   }
+  function reset() {
+    clear();
+    for (const button of buttons.values()) {
+      if (button.getAttribute("aria-pressed") === "true") button.setAttribute("aria-pressed", "false");
+      button.classList.remove("is-previewing");
+    }
+    layoutMemory.clear();
+    expanded = false;
+    focus = null;
+  }
   function hit(x, y, touch = false) {
     // An expanded tap target helps on old displays, but must never win
     // over a direct hit on an adjacent number.
@@ -1739,7 +1781,7 @@ const roomPins = (function createRoomPins() {
     }
     ctx.restore();
   }
-  return {place,hit,open,groups,snapshot,draw,bounds,button:id=>buttons.get(id),
+  return {place,hit,open,groups,snapshot,draw,bounds,reset,button:id=>buttons.get(id),
     grouped:()=>state.zoom<threshold()&&(!expanded||state.zoom<=threshold()*.86)};
 })();
 const batchIsVisible = batch => onLevel(batch) && inScope(batch) && inScope(zones.get(batch.zone));
@@ -2407,6 +2449,7 @@ function updateScale() {
 function setCardContent(zone) {
   if (cardContent === zone.id) return;
   cardContent = zone.id;
+  card.querySelector(".room-description").scrollTop = 0;
   document.getElementById("room-name").textContent = zone.name;
   const kind = document.getElementById("room-kind");
   kind.textContent = zone.kind || "";
@@ -2693,19 +2736,19 @@ function positionMapLabels(routeBoxes = [], controls = []) {
   return markers;
 }
 
-function positionCard(routeBoxes, fixed) {
-  const zone = zones.get(hovered ?? selected);
-  const point = renderEngine && zone && camera && !drawing && project(zone.anchor);
-  if (!point || point[0] < 0 || point[0] > camera.width || point[1] < 0 || point[1] > camera.height) {
+function positionCard(routeBoxes, fixed, docked = false) {
+  const zone = zones.get(docked ? selected : hovered ?? selected);
+  const point = !docked && renderEngine && zone && camera && !drawing && project(zone.anchor);
+  if (!zone || (!docked && (!point || point[0] < 0 || point[0] > camera.width || point[1] < 0 || point[1] > camera.height))) {
     if (!card.hidden) card.hidden = true;
     if (!leader.hasAttribute("hidden")) leader.setAttribute("hidden", "");
     return;
   }
-  const [x, y] = point;
+  card.classList.toggle("is-docked", docked);
   if (card.hidden) card.hidden = false;
   leader.setAttribute("hidden", "");
   setCardContent(zone);
-  const preview = hovered != null && hovered !== selected;
+  const preview = !docked && hovered != null && hovered !== selected;
   card.classList.toggle("is-preview", preview);
   closeCard.hidden = preview;
   const target = routeIdFor(zone.id);
@@ -2713,6 +2756,11 @@ function positionCard(routeBoxes, fixed) {
   routeStart.hidden = preview || (!chooseFromKiosk && (!target || target === activeRoute?.target));
   const caption = chooseFromKiosk ? "Выбрать помещение" : data.visitorMap ? "Построить маршрут" : routeLabel;
   if (routeStartLabel.textContent !== caption) routeStartLabel.textContent = caption;
+  if (docked) {
+    card.style.left = card.style.top = "";
+    return;
+  }
+  const [x, y] = point;
   const padding = 12;
   const width = card.offsetWidth;
   const height = card.offsetHeight;
@@ -2879,10 +2927,16 @@ function scheduleDraw(reframe = false, pointerOnly = false) {
     // known, so avoid forcing a second layout after the position writes.
     const fixed = state.level === 0 && (drawing || (hovered ?? selected) == null)
       ? [] : overlayBounds(overlayControls);
+    // Keep the action under the visitor's finger, independent of the camera.
+    const docked = !!(data.visitorMap && selected && !activeRoute);
+    if (docked) {
+      positionCard(routeBoxes, fixed, true);
+      fixed.push(...overlayBounds(".room-card"));
+    }
     const markers = positionMapLabels(routeBoxes, fixed);
     for (const {left,top,w,h} of markers) fixed.push([left,top,left+w,top+h]);
     roomPins?.place(routeBoxes, fixed);
-    positionCard(routeBoxes, fixed);
+    if (!docked) positionCard(routeBoxes, fixed);
     drawPlanNumbers(routeBoxes, fixed, markers);
     updateScale();
     updateButtons();
@@ -3193,19 +3247,53 @@ function beginRoute() {
   if (!target) return;
   const steps = routes.get(target);
   activeRoute = { target, steps };
-  // Keep the actual view of the selected destination until the preview takes
-  // over. Frame the first leg behind the player just before revealing the map.
-  const showStart = () => setFloor(steps[0].level, { fitRoute: true });
-  if ((hasGestures || !reducedMotion.matches) && playRoute) playRoute(showStart);
+  if ((hasGestures || !reducedMotion.matches) && playRoute) playRoute();
   else {
-    showStart();
+    setFloor(steps[0].level, { fitRoute: true });
     routePanel.focus({ preventScroll: true });
   }
+}
+
+function resetVisitorMap(from = null) {
+  setZonePanel(false);
+  zoneSearch.value = "";
+  zonePanel.querySelector(".zone-results").scrollTop = 0;
+  if (activeRoute) clearRoute();
+  setFloor(startLevel);
+  selectZone(null);
+  setView(initialView);
+  card.hidden = true;
+  leader.setAttribute("hidden", "");
+  roomPins?.reset();
+  for (const marker of labelButtons.values()) delete marker._placement;
+
+  if (!from || !data.visitorMap || reducedMotion.matches || !(from.scale > 0)) return;
+  // The player has its own camera. Ease out from its last orientation, even
+  // when a visitor has rotated the preview. Limit extreme pans and close-ups
+  // so part of the building always stays in view during the crossfade.
+  updateCamera();
+  const axes = cameraAxes(from.azimuth, from.elevation);
+  const scale = clamp(from.scale, camera.scale * .85, camera.scale * 1.8);
+  const shift = (at, axis, size) => {
+    const limit = size * .24 / scale;
+    return clamp(at - dot(camera.center, axis), -limit, limit);
+  };
+  const dx = shift(from.u, axes.right, camera.width);
+  const dy = shift(from.v, axes.up, camera.height);
+  const center = camera.center.map((v, i) => v + dx * axes.right[i] + dy * axes.up[i]);
+  const origin = { ...camera, ...axes, center, scale };
+  const lifts = storeyLifts(startLevel);
+  cutMotion = { from: lifts, target: lifts, lifts, origin, view: origin,
+    start: null, duration: 720, delay: lifts.map(() => 0) };
+  stage.classList.add("floor-changing");
 }
 
 function clearRoute() {
   const restoreFocus = routePanel.contains(document.activeElement);
   activeRoute = null;
+  mapRoute.setAttribute("hidden", "");
+  for (const path of [routePath, routeHalo, routeArrow]) path.removeAttribute("d");
+  routeDestination.textContent = routeInstructions.textContent = "";
   pickDirty = true;
   updateRoutePanel();
   scheduleDraw();
@@ -4019,8 +4107,7 @@ function nativeGPU(gl){
  // RoutePlayer reads little-endian floats: clear RGB, then slot + mat4 + vec4 per draw.
  const binary=typeof gl.framePacked==='function'&&new Uint8Array(new Uint16Array([1]).buffer)[0]===1;
  const clear=[.988,.992,1],packets=[];
- function submit(v){
-   if(!binary)return gl.frame(JSON.stringify(clear.concat(v)));
+ function packetFor(v){
    if(v.length>32)return false;
    let packet=packets[v.length];
    if(!packet){
@@ -4031,10 +4118,31 @@ function nativeGPU(gl){
      if(v[i].length!==21)return false;
      packet.set(v[i],3+21*i);
    }
-   return gl.framePacked(pack(packet));
+   return pack(packet);
  }
- return {id:'android',bundled,upload(i,d){if(!gl.upload(i,pack(d)))throw Error('GLES upload')},
- draw(v){if(!submit(v))window.mechGpuError()}};
+ // The bridge keeps its meshes when returning to the map. Identical stair
+ // assemblies and first legs need neither Base64 encoding nor a GPU upload.
+ const resident=[];
+ function upload(i,d){
+   const bytes=new Uint32Array(d.buffer,d.byteOffset,d.length);
+   const previous=resident[i];
+   if(previous&&bytes.length===previous.length){
+     let k=0;
+     while(k<bytes.length && bytes[k]===previous[k])k++;
+     if(k===bytes.length)return;
+   }
+   if(!gl.upload(i,pack(d)))throw Error('GLES upload');
+   if(i>=20)resident[i]=bytes;
+ }
+ const queued=binary&&typeof gl.framesPacked==='function';
+ return {id:'android',bundled,upload,
+   draw(v){
+     const sent=binary ? gl.framePacked(packetFor(v)) : gl.frame(JSON.stringify(clear.concat(v)));
+     if(!sent)window.mechGpuError();
+   },
+   sequence:queued ? frames=>{
+     if(!gl.framesPacked(frames.map(packetFor).join(';')))window.mechGpuError();
+   } : null};
 }
 function webGPU(canvas){
  const g=canvas.getContext('webgl',{antialias:true,alpha:false,depth:true,preserveDrawingBuffer:false});
@@ -4109,7 +4217,7 @@ window.mechGpuError=()=>{
  if(gfx&&gfx.id==='canvas')return;
  if(!slots.size)makeBuilding();
  gfx=canvasGPU();if(window.MechGL)window.MechGL.hide();
- requestAnimationFrame(draw);
+ requestAnimationFrame(()=>draw());
 };
 $('view').addEventListener('webglcontextlost',e=>{e.preventDefault();window.mechGpuError()});
 function loadBuffers(map){
@@ -4118,8 +4226,9 @@ function loadBuffers(map){
 const I=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
 const overviewRing=Array.from({length:32},(_,i)=>[62*Math.cos(i*PI/16),62*Math.sin(i*PI/16)]);
 let W,H,P=0,yaw=0,tilt=0,zoom=1,panX=0,panY=0;
-let launchPose=null;
-function draw(){
+let launchPose=null,exitPose=null,routeLayout=null;
+let sentThrough=-1;
+function draw(duration=0){
  if(!opened||!gfx||!target)return;
  W=innerWidth;H=innerHeight;
  if(!W||!H)return;
@@ -4128,19 +4237,52 @@ function draw(){
    layer.width=Math.round(W*res);layer.height=Math.round(H*res);
  }
  const controls=guide?.active()?$('sign-panel'):$('deck');
- const t=P,portrait=W/H<1,top=$('headline').getBoundingClientRect().bottom+14,bottom=H-controls.getBoundingClientRect().top+13;
+ // Narrated steps share one fixed-height panel. Reading its bounds after
+ // moving pins on every frame forces layout on the WebView's main thread.
+ if(!routeLayout || routeLayout.w!==W || routeLayout.h!==H || routeLayout.controls!==controls ||
+    !controls.classList.contains('with-presenter')){
+   routeLayout={w:W,h:H,controls,top:$('headline').getBoundingClientRect().bottom+14,
+     bottom:H-controls.getBoundingClientRect().top+13};
+ }
+ const {top,bottom}=routeLayout;
+ const view=routeView(P,top,bottom,res,layer);
+ // Prepare a short run of real camera poses for the Android render thread.
+ // The next animation tick refreshes the queue before it runs dry. Input,
+ // pause, the final pose and a new target always replace it immediately.
+ if(gfx.sequence&&duration>0&&P<1&&!pointers.size&&inputFrame===null){
+   const now=P*duration;
+   if(now>=sentThrough-40 || now<sentThrough-110){
+     const frames=[view.commands];
+     for(let i=1;i<=6;i++){
+       const f=Math.min(1,P+i*1000/(60*duration));
+       frames.push(routeView(f,top,bottom,res,layer).commands);
+       if(f===1)break;
+     }
+     sentThrough=now+1000*(frames.length-1)/60;
+     gfx.sequence(frames);
+   }
+ }else{
+   sentThrough=-1;
+   gfx.draw(view.commands);
+ }
+ if(P>=.19)launchPose=null;
+ exitPose=view.pose;
+ annotate(P,view.project,view.height,view.fz,top,H-bottom);
+ guide?.projectPath(view.project,view.height);
+}
+function routeView(t,top,bottom,res,layer){
+ const portrait=W/H<1;
  const available=Math.max(140,H-top-bottom),centerY=top+available/2+panY;
  const fan=ease(t,.08,.51),pull=ease(t,.45,.93),final=ease(t,.56,.99);
  const l=target.level,tall=l===3&&target.id.indexOf('2н-')>=0&&target.anchor[1]>-17;
  const finalA=tall?(portrait?-12:-43):l===1?22:portrait&&travel>25?60:l===2&&travel<16?-23:14;
  // Match the map's orthographic projection at the handoff, then ease into
  // the normal walkthrough. Use the short turn even after multiple spins.
- if(t>=.19)launchPose=null;
  const carry=launchPose?1-ease(t,.014,.19):0;
  const startA=-22*rad, startE=(portrait?38:32)*rad;
  let angle=(mix(-22+32*fan,finalA,final)+yaw)*rad;
  let elevation=clamp(mix((portrait?38:32)-(portrait?14:9)*fan,l===1?41:tall?(portrait?50:44):43,final)+tilt,9,83)*rad;
- if(launchPose){
+ if(carry){
    const delta=launchPose.azimuth-startA;
    angle+=Math.atan2(Math.sin(delta),Math.cos(delta))*carry;
    elevation=clamp(elevation+(launchPose.elevation-startE)*carry,9*rad,PI/2);
@@ -4180,13 +4322,17 @@ function draw(){
  const natural=mix(a[2],b[2],final);
  let scale=zoom*natural;
  let midX=mix(a[0]*a[2],b[0]*b[2],final)/natural,midY=mix(a[1]*a[2],b[1]*b[2],final)/natural;
- if(launchPose){
+ if(carry){
    const origin=proj(...launchPose.center);
    scale*=Math.pow(launchPose.scale/natural,carry);
    midX=mix(midX,origin[0],carry);
    midY=mix(midY,origin[1],carry);
  }
  const offX=W/2+panX-midX*scale,offY=mix(centerY,H/2+panY,carry)+midY*scale+mix(0,12,final);
+ // Preserve the viewport centre in map coordinates, undoing the exploded
+ // view's vertical displacement of the floor with the stand.
+ const pose={azimuth:angle,elevation,scale,
+   u:(W/2-offX)/scale,v:(offY-H/2)/scale-(height(2)-floors[2])*cs};
  const project=(x,y,z)=>{
     const v=proj(x,y,z);return [offX+v[0]*scale,offY-v[1]*scale];
  };
@@ -4255,9 +4401,7 @@ function draw(){
       add(25,mat(p[0],p[1],height(deck)+.21));
     }
  }
- gfx.draw(cmds.concat(trans));
- annotate(t,project,height,fz,top,H-bottom);
- guide?.projectPath(project,height);
+ return {commands:cmds.concat(trans),project,height,fz,pose};
 }
 
 // VoiceMap uses the muted narrator take. The gesture map keeps its own
@@ -4418,11 +4562,13 @@ function makeGuide(bundle){
    const item=items[index];
    $('sign-step').textContent='Шаг '+(index+1)+' из '+items.length+'  ·  '+item.level+' этаж';
    $('sign-caption').textContent=speech?speech[index].text:item.caption;
+   if(presenter)panel.querySelector('.sign-copy').scrollTop=0;
    prev.disabled=index===0;next.disabled=index===items.length-1;
    position=item.start;clipIndex=0;voiceStart=null;
    if(speech)presenter.begin(speech[index],automatic?speech[index+1]:null);
    else load(item.words[0]);
    playing=true;clearTimeout(timeout);update();
+   const staticView=speech && P===1 && projectPoint && routeLayout;
    if(index>0)P=1;
    if(speech){
      voiceDone=false;voiceEndedAt=0;
@@ -4444,7 +4590,10 @@ function makeGuide(bundle){
        });
      }
    }
-   drawNow();
+   // The viewpoint and all 3D geometry are settled after the first cue.
+   // Preserve any pending pointer redraw, and just move the on-screen dot.
+   if(staticView)place();
+   else drawNow();
    frameId=requestAnimationFrame(tickSign);
  }
  // The real playback callback anchors both the portrait and travel.
@@ -4460,9 +4609,9 @@ function makeGuide(bundle){
    const rest=voiceDone?clamp((t-endedAt)/gapMs):0;
    presenter.tick(time,rest);
    position=mix(item.start,item.end,progress);
-   if(P<1){
-     // Reveal the building once during the greeting, before any movement.
-     P=Math.max(P,progress);drawNow();
+   if(P<1&&progress>P){
+     // A buffered audio position may repeat for several display frames.
+     P=progress;drawNow(duration);
    }else place();
    // Paint the final rest frame before stopping the animation clock.
    if(time<duration || rest<1)return;
@@ -4506,6 +4655,7 @@ function makeGuide(bundle){
  function pauseSign(){
    if(!playing)return;
    stop();update();wake();
+   if(sentThrough>=0)drawNow();
    if(speech&&!failed)voiceStatus.textContent='Пауза · Продолжить с начала шага';
  }
  function release(){
@@ -4616,8 +4766,12 @@ function annotate(t,project,height,fz,top,bottom){
    node.style.opacity=opacity;
    node.style.transform='translate3d('+Math.round(left)+'px,'+Math.round(up)+'px,0)';
    const stem=node.lastChild,ax=clamp(x-left,12,w-12),ay=clamp(y-up,0,h),dx=x-left-ax,dy=y-up-ay;
-   stem.style.left=ax+'px';stem.style.top=ay+'px';stem.style.height=Math.hypot(dx,dy)+'px';stem.style.transform='rotate('+Math.atan2(-dx,dy)+'rad)';
-   stem.hidden=Math.hypot(dx,dy)<5;
+   const length=Math.hypot(dx,dy),hidden=length<5;
+   if(stem.hidden!==hidden)stem.hidden=hidden;
+   if(!hidden){
+     stem.style.left=ax+'px';stem.style.top=ay+'px';stem.style.height=length+'px';
+     stem.style.transform='rotate('+Math.atan2(-dx,dy)+'rad)';
+   }
  }
  const vis=ease(t,.27,.39)*(1-ease(t,.48,.62));
  if(vis>0){
@@ -4653,7 +4807,11 @@ let inputFrame=null;
 function cancelInputDraw(){
  if(inputFrame!==null){cancelAnimationFrame(inputFrame);inputFrame=null}
 }
-function drawNow(){cancelInputDraw();draw()}
+function drawNow(duration=0){
+ const manual=inputFrame!==null;
+ cancelInputDraw();
+ draw(manual?0:duration);
+}
 function requestInputDraw(){
  if(opened&&!direction&&inputFrame===null)inputFrame=requestAnimationFrame(()=>{
    inputFrame=null;draw();
@@ -4697,7 +4855,7 @@ function animate(to){
 }
 function home(){yaw=tilt=panX=panY=0;zoom=1}
 function pick(z,start){
- pause();returning=false;home();P=0;
+ pause();returning=false;home();P=0;routeLayout=null;
  // Replaying the same immutable destination reuses its resident GPU slots.
  if(target!==z){
    makePath(z);loadBuffers(routeSlots);$('level').textContent=z.level+' этаж';$('name').textContent=destName;
@@ -4764,7 +4922,7 @@ function closePlayback(){
  opened=false;cancelInputDraw();
  guide?.release();
  pause();pointers.clear();heldPointers.clear();base=null;
- exitToMap();
+ exitToMap(exitPose);
  return true;
 }
 if(exitToMap){
@@ -4806,7 +4964,7 @@ root.addEventListener('keydown',e=>{
    e.preventDefault();P=clamp(P+(e.code==='ArrowRight'?.025:-.025));pause();returning=false;render();
  }
 });
-window.addEventListener('resize',requestInputDraw);
+window.addEventListener('resize',()=>{routeLayout=null;requestInputDraw()});
 document.addEventListener('visibilitychange',()=>{
  if(!opened)return;
  if(document.hidden){cancelInputDraw();heldPointers.clear();pointers.clear();base=null;guide?.pause();pause()}
@@ -4826,6 +4984,7 @@ if(gfx.bundled){
 if(exitToMap)return (zone,from)=>{
  opened=true;
  guide?.hide();
+ exitPose=null;
  launchPose=from;
  pick(zone,!guide);
  guide?.show();
@@ -4836,7 +4995,7 @@ $('boot').hidden=true;
 
 }
 // One set of route points and one building. Create the second view only on
-// the first request. The map underneath keeps its camera and selected leg.
+// the first request. On exit, prepare the home view under the fading player.
 if (Element.prototype.attachShadow) {
   const replay = document.getElementById('route-replay');
   const host = document.createElement('div');
@@ -4848,7 +5007,15 @@ if (Element.prototype.attachShadow) {
   document.body.appendChild(host);
   const root = host.attachShadow({mode:'open'});
   const workspace = document.querySelector('.workspace');
-  let play=null, prepareMap=null, phase='map', generation=0, pending=null, cleanup=0;
+  let play=null, phase='map', generation=0, pending=null, cleanup=0;
+  // Consume taps on the fading player without passing them through to the
+  // floor buttons. Also covers keyboard clicks and WebViews without inert.
+  for (const type of ['click','pointerdown']) root.addEventListener(type, event=>{
+    if(phase!=='player'){
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  },true);
   // The kiosk uses a single GL surface behind its transparent WebView. Keep
   // one still of that surface while the next scene produces its first frame.
   window.routeFrameReady = token => {
@@ -4878,7 +5045,7 @@ if (Element.prototype.attachShadow) {
           if(!entering){
             host.hidden=true;
             phase='map';
-            routePanel.focus({preventScroll:true});
+            (activeRoute ? routePanel : canvas).focus({preventScroll:true});
           }
         };
         if(ms)cleanup=setTimeout(finish,ms+45);
@@ -4890,16 +5057,22 @@ if (Element.prototype.attachShadow) {
     cleanup=setTimeout(()=>change(false),280);
     bridge.freeze(token);
   }
-  function restoreMap() {
+  function restoreMap(from) {
     if(phase==='leaving'||phase==='map')return;
     phase='leaving';
-    handoff(350,(ms,reveal)=>{
-      if(prepareMap){prepareMap();prepareMap=null;}
-      finishCut();
+    handoff(480,(ms,reveal)=>{
+      if(!playRoute && activeRoute){
+        // The text itinerary is still usable if the 3D preview did not start.
+        setFloor(activeRoute.steps[0].level,{fitRoute:true});
+        finishCut();
+      }else{
+        resetVisitorMap(ms ? from : null);
+      }
+      document.dispatchEvent(new Event('mapreturned'));
       showingRoute=false;
       workspace.removeAttribute('aria-hidden');
       scheduleDraw(true);
-      // Queue the correct leg and camera before switching the shared surface.
+      // Queue the first map frame before switching the shared surface.
       const ready=()=>{
         if(window.MechGL)window.MechGL.hide();
         reveal();
@@ -4909,20 +5082,19 @@ if (Element.prototype.attachShadow) {
     });
   }
   function init() {
-    root.innerHTML = "\n<div id=\"stage\"><canvas id=\"view\"></canvas><canvas id=\"flat\" hidden></canvas></div>\n<div id=\"overlay\" aria-hidden=\"true\"></div>\n<header>\n <div class=\"row\"><button id=\"sign-toggle\" hidden aria-pressed=\"false\" aria-controls=\"sign-panel\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M7 12V5a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5.5a1.5 1.5 0 0 1 3 0v6.8-4.1a1.5 1.5 0 0 1 3 0V15a7 7 0 0 1-12.6 4.2l-4-6a1.6 1.6 0 0 1 2.5-2L7 13z\"/></svg>Жесты</button>\n <button id=\"find\"><svg viewBox=\"0 0 24 24\"><circle cx=\"10.5\" cy=\"10.5\" r=\"7\"/><path d=\"M16 16l5 5\"/></svg>Выбрать цель</button></div>\n</header>\n<div id=\"headline\"><div id=\"origin\"><i></i>От стенда на 2 этаже</div><h1><span id=\"name\">Кабинет № 85</span> <b id=\"level\">3 этаж</b></h1></div>\n<div id=\"deck\">\n <div id=\"control\">\n  <div id=\"track\"><div id=\"rail\"><i></i><div id=\"fill\"></div><b id=\"thumb\"></b></div><input id=\"seek\" type=\"range\" min=\"0\" max=\"1000\" step=\"1\" value=\"0\" aria-label=\"Раскрытие здания\"></div>\n  <div id=\"ticks\"><button data-p=\"0\">Здание</button><button data-p=\".45\">Этажи</button><button data-p=\"1\">Маршрут</button></div>\n </div>\n <div class=\"row\"><button id=\"home\" aria-label=\"Исходный ракурс\" title=\"Исходный ракурс\"><svg viewBox=\"0 0 24 24\"><path d=\"M3 9V4h5M16 4h5v5M3 15v5h5m8 0h5v-5\"/><circle cx=\"12\" cy=\"12\" r=\"4\"/></svg></button>\n <button id=\"go\"><svg viewBox=\"0 0 24 24\"><path id=\"playIcon\" fill=\"currentColor\" stroke=\"none\" d=\"M5 3L21 12L5 21Z\"/></svg><span>Раскрыть маршрут</span></button>\n <button id=\"reset\" title=\"Собрать здание\" aria-label=\"Собрать здание\"><svg viewBox=\"0 0 24 24\"><path d=\"M3 4v6h6M3 10a9 9 0 1 1 2.3 8\"/></svg></button></div>\n <div class=\"tip\">Поверните модель пальцем <em></em> Сведите пальцы для отдаления</div>\n</div>\n<section id=\"sign-panel\" aria-label=\"Маршрут с жестовыми подсказками\" hidden>\n <div class=\"sign-main\">\n  <div id=\"sign-portrait\"><canvas id=\"sign-avatar\" width=\"288\" height=\"288\" aria-hidden=\"true\"></canvas></div>\n  <div class=\"sign-copy\">\n   <div id=\"sign-step\"></div>\n   <div id=\"voice-status\" hidden></div>\n   <div id=\"sign-caption\" role=\"status\" aria-live=\"polite\"></div>\n   <div id=\"sign-gloss\"></div>\n   <div id=\"sign-note\">Демо · Жесты не проверены переводчиком</div>\n  </div>\n </div>\n <div class=\"sign-controls\">\n  <button id=\"sign-prev\" aria-label=\"Предыдущий шаг\"><svg viewBox=\"0 0 24 24\"><path d=\"M15 5l-7 7 7 7\"/></svg></button>\n  <button id=\"sign-repeat\" aria-label=\"Повторить жесты этого шага\"><svg viewBox=\"0 0 24 24\"><path d=\"M4 5v6h6M4 11a8.4 8.4 0 1 1 1.8 7\"/></svg><span>Повторить</span></button>\n  <button id=\"sign-play\"><svg viewBox=\"0 0 24 24\"><path id=\"sign-state\" fill=\"currentColor\" stroke=\"none\"/></svg><span>Пауза</span></button>\n  <button id=\"sign-next\" aria-label=\"Следующий шаг\"><svg viewBox=\"0 0 24 24\"><path d=\"M9 5l7 7-7 7\"/></svg></button>\n </div>\n</section>\n";
+    root.innerHTML = "\n<div id=\"stage\"><canvas id=\"view\"></canvas><canvas id=\"flat\" hidden></canvas></div>\n<div id=\"overlay\" aria-hidden=\"true\"></div>\n<header>\n <div class=\"row\"><button id=\"sign-toggle\" hidden aria-pressed=\"false\" aria-controls=\"sign-panel\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M7 12V5a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5.5a1.5 1.5 0 0 1 3 0v6.8-4.1a1.5 1.5 0 0 1 3 0V15a7 7 0 0 1-12.6 4.2l-4-6a1.6 1.6 0 0 1 2.5-2L7 13z\"/></svg>Жесты</button>\n <button id=\"find\"><svg viewBox=\"0 0 24 24\"><circle cx=\"10.5\" cy=\"10.5\" r=\"7\"/><path d=\"M16 16l5 5\"/></svg>Выбрать цель</button></div>\n</header>\n<div id=\"headline\"><div id=\"origin\"><i></i>От стенда на 2 этаже</div><h1><span id=\"name\">Кабинет № 85</span> <b id=\"level\">3 этаж</b></h1></div>\n<div id=\"deck\">\n <div id=\"control\">\n  <div id=\"track\"><div id=\"rail\"><i></i><div id=\"fill\"></div><b id=\"thumb\"></b></div><input id=\"seek\" type=\"range\" min=\"0\" max=\"1000\" step=\"1\" value=\"0\" aria-label=\"Раскрытие здания\"></div>\n  <div id=\"ticks\"><button data-p=\"0\">Здание</button><button data-p=\".45\">Этажи</button><button data-p=\"1\">Маршрут</button></div>\n </div>\n <div class=\"row\"><button id=\"home\" aria-label=\"Исходный ракурс\" title=\"Исходный ракурс\"><svg viewBox=\"0 0 24 24\"><path d=\"M3 9V4h5M16 4h5v5M3 15v5h5m8 0h5v-5\"/><circle cx=\"12\" cy=\"12\" r=\"4\"/></svg></button>\n <button id=\"go\"><svg viewBox=\"0 0 24 24\"><path id=\"playIcon\" fill=\"currentColor\" stroke=\"none\" d=\"M5 3L21 12L5 21Z\"/></svg><span>Раскрыть маршрут</span></button>\n <button id=\"reset\" title=\"Собрать здание\" aria-label=\"Собрать здание\"><svg viewBox=\"0 0 24 24\"><path d=\"M3 4v6h6M3 10a9 9 0 1 1 2.3 8\"/></svg></button></div>\n <div class=\"tip\">Поверните модель пальцем <em></em> Сведите пальцы для отдаления</div>\n</div>\n<section id=\"sign-panel\" aria-label=\"Маршрут с жестовыми подсказками\" hidden>\n <div class=\"sign-main\">\n  <div id=\"sign-portrait\"><canvas id=\"sign-avatar\" width=\"288\" height=\"288\" aria-hidden=\"true\"></canvas></div>\n  <div class=\"sign-copy\"><div class=\"sign-text\">\n   <div id=\"sign-step\"></div>\n   <div id=\"voice-status\" hidden></div>\n   <div id=\"sign-caption\" role=\"status\" aria-live=\"polite\"></div>\n   <div id=\"sign-gloss\"></div>\n   <div id=\"sign-note\">Демо · Жесты не проверены переводчиком</div>\n  </div></div>\n </div>\n <div class=\"sign-controls\">\n  <button id=\"sign-prev\" aria-label=\"Предыдущий шаг\"><svg viewBox=\"0 0 24 24\"><path d=\"M15 5l-7 7 7 7\"/></svg></button>\n  <button id=\"sign-repeat\" aria-label=\"Повторить жесты этого шага\"><svg viewBox=\"0 0 24 24\"><path d=\"M4 5v6h6M4 11a8.4 8.4 0 1 1 1.8 7\"/></svg><span>Повторить</span></button>\n  <button id=\"sign-play\"><svg viewBox=\"0 0 24 24\"><path id=\"sign-state\" fill=\"currentColor\" stroke=\"none\"/></svg><span>Пауза</span></button>\n  <button id=\"sign-next\" aria-label=\"Следующий шаг\"><svg viewBox=\"0 0 24 24\"><path d=\"M9 5l7 7-7 7\"/></svg></button>\n </div>\n</section>\n";
     const style = document.createElement('style');
-    style.textContent = "*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}\n:host{height:100%;margin:0;overflow:hidden;font:16px/1.26 \"Segoe UI\",Roboto,Arial,sans-serif;color:#172539;-webkit-user-select:none;user-select:none;--blue:#205dc4;--pad:clamp(20px,4vw,48px)}\n#stage,#stage canvas,#picker,#overlay,#boot{position:absolute;left:0;top:0;width:100%;height:100%;touch-action:none}\n#stage{cursor:grab}#stage:active{cursor:grabbing}\n[hidden]{display:none!important}\n#boot{background:#fcfdff;display:flex;align-items:center;justify-content:center;flex-flow:column;color:#587085}#boot b{font-size:30px;color:#172539;margin-bottom:12px}\n#overlay,#headline{pointer-events:none}\nheader,button,.row,#filter,h1,#origin,#ticks{display:flex;align-items:center}\nheader{position:absolute;top:0;right:0;pointer-events:none;padding:24px 4vw;padding:clamp(16px,3vh,36px) var(--pad)}\nheader button{pointer-events:auto}\nbutton,input{color:inherit;font:inherit;outline:none;border:none}\nbutton{cursor:pointer;justify-content:center;background:#ffffff;border:1px solid #dce5ed;border-radius:32px;height:53px;min-width:53px;font-weight:600;touch-action:manipulation;transition:background .16s,transform .15s}\nbutton:active{transform:scale(.965)}button:focus-visible,input:focus-visible{outline:2px solid #2773e0;outline-offset:3px}\nbutton svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}\n#find,#home,#reset{background:#fff;box-shadow:0 3px 12px #2943650d}\n#find{height:46px;padding:0 20px;font-size:15px;background:#ffffff}#find svg{margin-right:9px;width:20px}\n#headline{position:absolute;top:100px;top:clamp(96px,12vh,166px);width:100%;text-align:center}\n#origin{justify-content:center;font-size:15px;color:#587085;letter-spacing:.1px}\n#origin i{width:9px;height:9px;border-radius:50%;background:#2468ce;box-shadow:0 0 0 4px #2468ce1c;margin-right:11px}\nh1{font-size:38px;font-size:clamp(28px,4.2vw,49px);font-weight:650;line-height:1.12;letter-spacing:-1.4px;margin:9px 5% 0;justify-content:center}\n#level{font-size:16px;color:#205dc4;background:#eaf3ff;border:1px solid #cfe0f8;padding:8px 13px;border-radius:28px;letter-spacing:0;font-weight:600;margin:6px 0 0 16px;flex-shrink:0}\n#deck{position:absolute;bottom:22px;bottom:clamp(14px,3vh,42px);left:50%;transform:translateX(-50%);width:88%;max-width:570px;text-align:center}\n#track{height:36px;position:relative}\n#rail{position:absolute;top:16px;left:0;right:0;height:5px;border-radius:5px;background:#d9e5f3}\n#fill{position:absolute;top:0;left:0;background:#205dc4;height:100%;border-radius:8px}\n#rail i{position:absolute;left:45%;top:50%;margin:-5px 0 0 -5px;background:#b7cbe3;width:10px;height:10px;border-radius:9px}\n#thumb{position:absolute;top:50%;margin:-11px 0 0 -11px;width:22px;height:22px;border-radius:20px;background:#205dc4;border:5px solid #ffffff;box-shadow:0 1px 5px #135bb474,0 0 0 1px #bdd4ef}\n#seek{position:absolute;top:-3px;left:-12px;margin:0;width:calc(100% + 24px);height:44px;cursor:grab;opacity:.001;touch-action:none;-webkit-appearance:none;background:transparent}\n#seek::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:44px}\n#ticks{position:relative;height:32px;justify-content:space-between}\n#ticks button{padding:0;font-weight:500;font-size:15px;height:35px;color:#47627b;border:none;background:none;min-width:0}\n#ticks button:nth-child(2){position:absolute;left:45%;transform:translateX(-50%)}\n#ticks .on{color:#205dc4}\n.row{justify-content:space-between}\n#deck .row{margin:19px auto 0;max-width:444px}\n#go{background:#205dc4;border:none;color:#ffffff;flex:1;margin:0 16px;font-size:18px;height:57px;font-weight:700;box-shadow:0 4px 38px #135bb423}\n#go svg{margin-right:9px;width:21px}\n.tip{margin:18px 0 0;color:#587085;font-size:13px}em{display:inline-block;width:3px;height:3px;border-radius:8px;background:#7490a7;vertical-align:middle;margin:0 7px}\n.tag{position:absolute;left:0;top:0;white-space:nowrap;transform-origin:0 0;font-size:14px;letter-spacing:.08px;font-weight:650;will-change:transform}\n.tag .pill{padding:9px 15px;border-radius:14px;box-shadow:0 5px 17px #2943651a;background:#edf5ff;border:1px solid #c5dbf6;color:#2458a4;display:flex;align-items:center}\n.tag .pill b{color:#205dc4;margin-right:8px;font-size:13px}.tag.goal .pill{background:#205dc4;color:#ffffff;border-color:#1b52af}.tag.goal b{color:#eaf3ff}\n.tag.stairs .pill{background:#ffffff;border-color:#cbdcf1;color:#254871}.tag.stairs b{color:#47627b}\n.tag .stem{position:absolute;height:34px;width:2px;top:100%;left:50%;background:#2469cb;transform-origin:50% 0}\n.tag .stem:after{content:'';position:absolute;bottom:-4px;left:-4px;width:6px;height:6px;border-radius:7px;border:2px solid white;background:#2265c7}\n.tag.floor .pill{min-width:65px;justify-content:center;border-color:#c5dbf6;padding:7px 12px}.tag.floor .stem{display:none}\n#picker{background:#29436550;display:flex;align-items:center;justify-content:center;padding:17px}\n#picker section{width:100%;max-width:490px;padding:22px;border-radius:26px;background:#ffffff;display:flex;flex-direction:column;max-height:92%;border:1px solid #dce5ed;box-shadow:0 25px 65px #29436526}\n#picker h2{margin:0;font-size:28px}#close{height:42px;min-width:42px}\n#query{box-shadow:inset 0 0 0 1px #c9d8e8;margin:18px 0 12px;min-height:54px;width:100%;background:#f2f6fa;color:#182b44;border-radius:14px;padding:0 14px;-webkit-user-select:text;user-select:text}\n#filter button{flex:1;height:42px;border-radius:12px;margin-right:5px;white-space:nowrap;font-size:14px}#filter .on{background:#eaf3ff;color:#205dc4;border-color:#cfe0f8}#filter button:last-child{margin:0}\n#picker section>*{flex-shrink:0}#picker #list{margin:14px 0;min-height:48px;flex:1 1 auto;overflow-y:auto;touch-action:pan-y;scrollbar-color:#b7cbe3 #f2f6fa}\n#list button{display:flex;justify-content:space-between;border:0;border-bottom:1px solid #eaf0f5;border-radius:0;background:none;width:100%;text-align:left;padding:0 9px;min-height:55px;touch-action:pan-y}\n#list b{font-weight:500;font-size:14px;color:#587085;white-space:nowrap;margin-left:10px}\n#list .chosen{color:#1b52af;background:#eaf3ff}#picker small{font-size:13px;color:#587085}\n@media (hover:hover){#list button:hover,#find:hover,#home:hover,#reset:hover{background:#eef4fa}#go:hover{background:#174eae}}\n@media(max-width:600px){\n header{padding:18px}\n #find{padding:0 14px;height:43px;font-size:14px}#headline{top:12vh}h1{font-size:30px;letter-spacing:-1px}#level{font-size:14px;padding:6px 10px;margin:2px 0 0 11px}\n #go{margin:0 10px;font-size:16px;height:52px}button{height:48px;min-width:48px}#deck .row{margin-top:14px}\n .tip{font-size:11px;margin-top:15px}#origin{font-size:14px}.tag{font-size:13px}.tag .pill{padding:8px 10px}\n}\n@media(max-width:405px){\n #find{font-size:13px;padding:0 12px}\n h1{font-size:26px}#go{font-size:14px;margin:0 7px}#go svg{width:17px;margin-right:6px}.tip{font-size:10px}\n #picker section{padding:15px}#picker{padding:8px}#filter button{font-size:13px}#deck button{min-width:43px}\n}\n@media(max-height:780px){\n #deck{bottom:12px}.tip{display:none}#deck .row{margin-top:10px}\n #headline{top:79px}header{padding-top:14px}h1{font-size:29px;margin-top:5px}#level{font-size:14px;padding:5px 10px;margin-top:0}\n}\n@media(min-width:950px) and (max-height:950px){\n #headline{top:22px;width:56%;left:22%}h1{font-size:32px;margin-top:6px}#deck{bottom:18px}\n}\n@media(max-height:580px){\n header{padding:9px 14px}#origin,.tip{display:none}\n #headline{top:11px;width:51%;left:23%}h1{font-size:20px;letter-spacing:-.4px}#level{font-size:11px;padding:4px 7px;margin-left:5px}\n #find{height:37px;font-size:13px;padding:0 10px}\n #deck{bottom:7px;display:flex;max-width:690px;align-items:center}#deck .row{flex:1;margin:0 0 0 5%}#control{width:43%}\n #ticks button{height:25px;font-size:12px}#ticks{height:24px}#go{font-size:14px;height:43px;margin:0 6px}#deck button{height:40px;min-width:40px}\n #picker section{max-height:100%;padding:12px}#picker small{display:none}#query{min-height:39px;margin:6px 0}#picker h2{font-size:20px}#picker #list{margin:4px 0}\n}\n@media(max-width:600px) and (max-height:580px){#find{font-size:0;width:38px;padding:0}#find svg{margin:0}#deck #home,#deck #reset{display:none}#deck #go{margin:0}#headline{width:67%;left:16%}}\n#name{overflow-wrap:normal;text-wrap:balance}\n@media(max-width:440px){h1{font-size:24px;letter-spacing:-.7px;margin-left:2%;margin-right:2%}#level{font-size:13px;margin-left:8px}}\n@media(max-width:350px){header{padding-left:12px;padding-right:12px}#find{font-size:12px}#go{font-size:13px}}\n#overlay .stem{z-index:-1}\n#sign-cursor{position:absolute;top:0;left:0;z-index:2;width:20px;height:20px;border:4px solid white;border-radius:50%;background:#205dc4;box-shadow:0 0 0 5px #1f67cd44,0 1px 5px #14377488;will-change:transform}\n#sign-toggle{height:46px;color:#205dc4;font-size:15px;padding:0 15px;margin-right:9px}\n#sign-toggle svg{margin-right:7px;width:20px}\n#sign-toggle[aria-pressed=true],#sign-play{background:#205dc4;color:white;border-color:#205dc4}\n#sign-panel{position:absolute;bottom:2.5vh;left:50%;transform:translateX(-50%);width:93%;max-width:740px;padding:12px;background:#fff;border-radius:26px;box-shadow:0 8px 32px #153d741a;border:1px solid #d5e2f1}\n.sign-main,.sign-controls{display:flex;align-items:center}\n#sign-portrait{width:44%;max-width:30vh;flex:none;border-radius:17px;background:#e4f0ff;overflow:hidden}\n#sign-panel.with-presenter #sign-portrait{width:39%;max-width:26vh}\n#sign-avatar{display:block;width:100%;height:auto}\n.sign-copy{flex:1;padding:5px 12px 5px 22px;min-width:0}\n#sign-step{font-size:15px;color:#205dc4;font-weight:650}\n#voice-status{color:#256a60;font-weight:600;margin-top:5px;font-size:14px;line-height:1.25}\n#voice-status.audio-error{color:#935316}\n#voice-status:before{display:inline-block;content:'';background:currentColor;width:7px;height:7px;border-radius:50%;margin:0 6px 2px 0}\n#sign-caption{font-size:24px;line-height:1.2;font-weight:650;margin:10px 0 11px;padding-bottom:3px;letter-spacing:-.4px;overflow-wrap:break-word}\n#sign-gloss{font-size:16px;color:#325781;font-weight:600}\n#sign-note{font-size:13px;color:#755225;margin-top:8px;line-height:1.25}\n.sign-controls{margin-top:12px}\n.sign-controls button{height:51px;min-width:52px;font-weight:600;border-radius:16px;color:#205dc4}\n.sign-controls button+button{margin-left:9px}\n.sign-controls button:disabled{background:#f4f7fb;color:#97a9be;cursor:default}\n.sign-controls button span{margin-left:7px}\n#sign-repeat,#sign-play{flex:1}\n@media(min-width:950px) and (max-width:1250px) and (max-height:950px){\n #headline{width:47%;left:23%}h1{font-size:26px}header{padding-left:16px;padding-right:16px}\n}\n@media(max-width:620px){\n #sign-toggle{height:43px;padding:0 11px;font-size:14px}\n #sign-panel{padding:9px;border-radius:20px;bottom:1.7vh;width:95%}\n .sign-copy{padding:4px 4px 4px 13px}\n #sign-caption{font-size:20px;line-height:1.18}\n #sign-step,#sign-gloss{font-size:14px}\n #sign-note{font-size:12px}\n .sign-controls{margin-top:9px}\n .sign-controls button{height:47px;font-size:15px;min-width:46px;border-radius:14px;padding:0 6px}\n .sign-controls button+button{margin-left:6px}\n}\n@media(max-width:490px){\n .sign-copy{padding-left:10px}\n #sign-caption{font-size:17px;margin:6px 0 9px}\n #sign-step,#sign-gloss,#voice-status{font-size:13px}\n #sign-note{font-size:11px;margin-top:6px}\n .sign-controls button{font-size:14px}\n .sign-controls button svg{width:18px}\n .sign-controls button span{margin-left:4px}\n}\n@media(max-width:380px){\n #sign-repeat{flex:0}#sign-repeat span{display:none}\n header{padding-left:9px;padding-right:9px}\n}\n@media(max-height:580px){\n #sign-panel{bottom:4px;padding:6px 9px;max-width:690px;border-radius:16px}\n #sign-portrait{max-width:27vh}\n #sign-panel.with-presenter #sign-portrait{max-width:23.5vh}\n #sign-toggle{height:37px;font-size:13px;padding:0 8px}\n #headline{left:19%;width:48%}\n #find{font-size:0;padding:0;min-width:38px}#find svg{margin:0}\n .sign-copy{padding:0 5px 0 13px}\n #sign-caption{margin:4px 0;font-size:16px}\n #sign-step,#sign-gloss,#sign-note,#voice-status{font-size:12px;margin:0}\n .sign-controls{margin-top:4px}.sign-controls button{height:40px}\n}\n@media(max-width:690px) and (max-height:580px){\n #headline{left:10%;width:60%}#sign-toggle svg{display:none}#sign-toggle{padding:0 5px;margin-right:4px}\n}\n";
+    style.textContent = "*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}\n:host{height:100%;margin:0;overflow:hidden;font:16px/1.26 \"Segoe UI\",Roboto,Arial,sans-serif;color:#172539;-webkit-user-select:none;user-select:none;--blue:#205dc4;--pad:clamp(20px,4vw,48px)}\n#stage,#stage canvas,#picker,#overlay,#boot{position:absolute;left:0;top:0;width:100%;height:100%;touch-action:none}\n#stage{cursor:grab}#stage:active{cursor:grabbing}\n[hidden]{display:none!important}\n#boot{background:#fcfdff;display:flex;align-items:center;justify-content:center;flex-flow:column;color:#587085}#boot b{font-size:30px;color:#172539;margin-bottom:12px}\n#overlay,#headline{pointer-events:none}\nheader,button,.row,#filter,h1,#origin,#ticks{display:flex;align-items:center}\nheader{position:absolute;top:0;right:0;pointer-events:none;padding:24px 4vw;padding:clamp(16px,3vh,36px) var(--pad)}\nheader button{pointer-events:auto}\nbutton,input{color:inherit;font:inherit;outline:none;border:none}\nbutton{cursor:pointer;justify-content:center;background:#ffffff;border:1px solid #dce5ed;border-radius:32px;height:53px;min-width:53px;font-weight:600;touch-action:manipulation;transition:background .16s,transform .15s}\nbutton:active{transform:scale(.965)}button:focus-visible,input:focus-visible{outline:2px solid #2773e0;outline-offset:3px}\nbutton svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}\n#find,#home,#reset{background:#fff;box-shadow:0 3px 12px #2943650d}\n#find{height:46px;padding:0 20px;font-size:15px;background:#ffffff}#find svg{margin-right:9px;width:20px}\n#headline{position:absolute;top:100px;top:clamp(96px,12vh,166px);width:100%;text-align:center}\n#origin{justify-content:center;font-size:15px;color:#587085;letter-spacing:.1px}\n#origin i{width:9px;height:9px;border-radius:50%;background:#2468ce;box-shadow:0 0 0 4px #2468ce1c;margin-right:11px}\nh1{font-size:38px;font-size:clamp(28px,4.2vw,49px);font-weight:650;line-height:1.12;letter-spacing:-1.4px;margin:9px 5% 0;justify-content:center}\n#level{font-size:16px;color:#205dc4;background:#eaf3ff;border:1px solid #cfe0f8;padding:8px 13px;border-radius:28px;letter-spacing:0;font-weight:600;margin:6px 0 0 16px;flex-shrink:0}\n#deck{position:absolute;bottom:22px;bottom:clamp(14px,3vh,42px);left:50%;transform:translateX(-50%);width:88%;max-width:570px;text-align:center}\n#track{height:36px;position:relative}\n#rail{position:absolute;top:16px;left:0;right:0;height:5px;border-radius:5px;background:#d9e5f3}\n#fill{position:absolute;top:0;left:0;background:#205dc4;height:100%;border-radius:8px}\n#rail i{position:absolute;left:45%;top:50%;margin:-5px 0 0 -5px;background:#b7cbe3;width:10px;height:10px;border-radius:9px}\n#thumb{position:absolute;top:50%;margin:-11px 0 0 -11px;width:22px;height:22px;border-radius:20px;background:#205dc4;border:5px solid #ffffff;box-shadow:0 1px 5px #135bb474,0 0 0 1px #bdd4ef}\n#seek{position:absolute;top:-3px;left:-12px;margin:0;width:calc(100% + 24px);height:44px;cursor:grab;opacity:.001;touch-action:none;-webkit-appearance:none;background:transparent}\n#seek::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:44px}\n#ticks{position:relative;height:32px;justify-content:space-between}\n#ticks button{padding:0;font-weight:500;font-size:15px;height:35px;color:#47627b;border:none;background:none;min-width:0}\n#ticks button:nth-child(2){position:absolute;left:45%;transform:translateX(-50%)}\n#ticks .on{color:#205dc4}\n.row{justify-content:space-between}\n#deck .row{margin:19px auto 0;max-width:444px}\n#go{background:#205dc4;border:none;color:#ffffff;flex:1;margin:0 16px;font-size:18px;height:57px;font-weight:700;box-shadow:0 4px 38px #135bb423}\n#go svg{margin-right:9px;width:21px}\n.tip{margin:18px 0 0;color:#587085;font-size:13px}em{display:inline-block;width:3px;height:3px;border-radius:8px;background:#7490a7;vertical-align:middle;margin:0 7px}\n.tag{position:absolute;left:0;top:0;white-space:nowrap;transform-origin:0 0;font-size:14px;letter-spacing:.08px;font-weight:650;will-change:transform}\n.tag .pill{padding:9px 15px;border-radius:14px;box-shadow:0 5px 17px #2943651a;background:#edf5ff;border:1px solid #c5dbf6;color:#2458a4;display:flex;align-items:center}\n.tag .pill b{color:#205dc4;margin-right:8px;font-size:13px}.tag.goal .pill{background:#205dc4;color:#ffffff;border-color:#1b52af}.tag.goal b{color:#eaf3ff}\n.tag.stairs .pill{background:#ffffff;border-color:#cbdcf1;color:#254871}.tag.stairs b{color:#47627b}\n.tag .stem{position:absolute;height:34px;width:2px;top:100%;left:50%;background:#2469cb;transform-origin:50% 0}\n.tag .stem:after{content:'';position:absolute;bottom:-4px;left:-4px;width:6px;height:6px;border-radius:7px;border:2px solid white;background:#2265c7}\n.tag.floor .pill{min-width:65px;justify-content:center;border-color:#c5dbf6;padding:7px 12px}.tag.floor .stem{display:none}\n#picker{background:#29436550;display:flex;align-items:center;justify-content:center;padding:17px}\n#picker section{width:100%;max-width:490px;padding:22px;border-radius:26px;background:#ffffff;display:flex;flex-direction:column;max-height:92%;border:1px solid #dce5ed;box-shadow:0 25px 65px #29436526}\n#picker h2{margin:0;font-size:28px}#close{height:42px;min-width:42px}\n#query{box-shadow:inset 0 0 0 1px #c9d8e8;margin:18px 0 12px;min-height:54px;width:100%;background:#f2f6fa;color:#182b44;border-radius:14px;padding:0 14px;-webkit-user-select:text;user-select:text}\n#filter button{flex:1;height:42px;border-radius:12px;margin-right:5px;white-space:nowrap;font-size:14px}#filter .on{background:#eaf3ff;color:#205dc4;border-color:#cfe0f8}#filter button:last-child{margin:0}\n#picker section>*{flex-shrink:0}#picker #list{margin:14px 0;min-height:48px;flex:1 1 auto;overflow-y:auto;touch-action:pan-y;scrollbar-color:#b7cbe3 #f2f6fa}\n#list button{display:flex;justify-content:space-between;border:0;border-bottom:1px solid #eaf0f5;border-radius:0;background:none;width:100%;text-align:left;padding:0 9px;min-height:55px;touch-action:pan-y}\n#list b{font-weight:500;font-size:14px;color:#587085;white-space:nowrap;margin-left:10px}\n#list .chosen{color:#1b52af;background:#eaf3ff}#picker small{font-size:13px;color:#587085}\n@media (hover:hover){#list button:hover,#find:hover,#home:hover,#reset:hover{background:#eef4fa}#go:hover{background:#174eae}}\n@media(max-width:600px){\n header{padding:18px}\n #find{padding:0 14px;height:43px;font-size:14px}#headline{top:12vh}h1{font-size:30px;letter-spacing:-1px}#level{font-size:14px;padding:6px 10px;margin:2px 0 0 11px}\n #go{margin:0 10px;font-size:16px;height:52px}button{height:48px;min-width:48px}#deck .row{margin-top:14px}\n .tip{font-size:11px;margin-top:15px}#origin{font-size:14px}.tag{font-size:13px}.tag .pill{padding:8px 10px}\n}\n@media(max-width:405px){\n #find{font-size:13px;padding:0 12px}\n h1{font-size:26px}#go{font-size:14px;margin:0 7px}#go svg{width:17px;margin-right:6px}.tip{font-size:10px}\n #picker section{padding:15px}#picker{padding:8px}#filter button{font-size:13px}#deck button{min-width:43px}\n}\n@media(max-height:780px){\n #deck{bottom:12px}.tip{display:none}#deck .row{margin-top:10px}\n #headline{top:79px}header{padding-top:14px}h1{font-size:29px;margin-top:5px}#level{font-size:14px;padding:5px 10px;margin-top:0}\n}\n@media(min-width:950px) and (max-height:950px){\n #headline{top:22px;width:56%;left:22%}h1{font-size:32px;margin-top:6px}#deck{bottom:18px}\n}\n@media(max-height:580px){\n header{padding:9px 14px}#origin,.tip{display:none}\n #headline{top:11px;width:51%;left:23%}h1{font-size:20px;letter-spacing:-.4px}#level{font-size:11px;padding:4px 7px;margin-left:5px}\n #find{height:37px;font-size:13px;padding:0 10px}\n #deck{bottom:7px;display:flex;max-width:690px;align-items:center}#deck .row{flex:1;margin:0 0 0 5%}#control{width:43%}\n #ticks button{height:25px;font-size:12px}#ticks{height:24px}#go{font-size:14px;height:43px;margin:0 6px}#deck button{height:40px;min-width:40px}\n #picker section{max-height:100%;padding:12px}#picker small{display:none}#query{min-height:39px;margin:6px 0}#picker h2{font-size:20px}#picker #list{margin:4px 0}\n}\n@media(max-width:600px) and (max-height:580px){#find{font-size:0;width:38px;padding:0}#find svg{margin:0}#deck #home,#deck #reset{display:none}#deck #go{margin:0}#headline{width:67%;left:16%}}\n#name{overflow-wrap:normal;text-wrap:balance}\n@media(max-width:440px){h1{font-size:24px;letter-spacing:-.7px;margin-left:2%;margin-right:2%}#level{font-size:13px;margin-left:8px}}\n@media(max-width:350px){header{padding-left:12px;padding-right:12px}#find{font-size:12px}#go{font-size:13px}}\n#overlay .stem{z-index:-1}\n#sign-cursor{position:absolute;top:0;left:0;z-index:2;width:20px;height:20px;border:4px solid white;border-radius:50%;background:#205dc4;box-shadow:0 0 0 5px #1f67cd44,0 1px 5px #14377488;will-change:transform}\n#sign-toggle{height:46px;color:#205dc4;font-size:15px;padding:0 15px;margin-right:9px}\n#sign-toggle svg{margin-right:7px;width:20px}\n#sign-toggle[aria-pressed=true],#sign-play{background:#205dc4;color:white;border-color:#205dc4}\n#sign-panel{position:absolute;bottom:2.5vh;left:50%;transform:translateX(-50%);width:93%;max-width:740px;padding:12px;background:#fff;border-radius:26px;box-shadow:0 8px 32px #153d741a;border:1px solid #d5e2f1}\n.sign-main,.sign-controls{display:flex;align-items:center}\n#sign-portrait{width:44%;max-width:30vh;flex:none;border-radius:17px;background:#e4f0ff;overflow:hidden}\n#sign-panel.with-presenter #sign-portrait{width:39%;max-width:26vh}\n/* Size the player from the portrait and viewport, never from a changing cue. */\n#sign-panel.with-presenter .sign-main{min-height:212px}\n#sign-panel.with-presenter .sign-copy{align-self:stretch;position:relative;overflow-y:auto;touch-action:pan-y}\n#sign-panel.with-presenter .sign-text{position:absolute;top:0;left:0;right:0;padding:inherit}\n#sign-avatar{display:block;width:100%;height:auto}\n.sign-copy{flex:1;padding:5px 12px 5px 22px;min-width:0}\n#sign-step{font-size:15px;color:#205dc4;font-weight:650}\n#voice-status{color:#256a60;font-weight:600;margin-top:5px;font-size:14px;line-height:1.25}\n#voice-status.audio-error{color:#935316}\n#voice-status:before{display:inline-block;content:'';background:currentColor;width:7px;height:7px;border-radius:50%;margin:0 6px 2px 0}\n#sign-caption{font-size:24px;line-height:1.2;font-weight:650;margin:10px 0 11px;padding-bottom:3px;letter-spacing:-.4px;overflow-wrap:break-word}\n#sign-gloss{font-size:16px;color:#325781;font-weight:600}\n#sign-note{font-size:13px;color:#755225;margin-top:8px;line-height:1.25}\n.sign-controls{margin-top:12px}\n.sign-controls button{height:51px;min-width:52px;font-weight:600;border-radius:16px;color:#205dc4}\n.sign-controls button+button{margin-left:9px}\n.sign-controls button:disabled{background:#f4f7fb;color:#97a9be;cursor:default}\n.sign-controls button span{margin-left:7px}\n#sign-repeat,#sign-play{flex:1}\n@media(min-width:950px) and (max-width:1250px) and (max-height:950px){\n #headline{width:47%;left:23%}h1{font-size:26px}header{padding-left:16px;padding-right:16px}\n}\n@media(max-width:620px){\n #sign-toggle{height:43px;padding:0 11px;font-size:14px}\n #sign-panel{padding:9px;border-radius:20px;bottom:1.7vh;width:95%}\n .sign-copy{padding:4px 4px 4px 13px}\n #sign-caption{font-size:20px;line-height:1.18}\n #sign-step,#sign-gloss{font-size:14px}\n #sign-note{font-size:12px}\n .sign-controls{margin-top:9px}\n .sign-controls button{height:47px;font-size:15px;min-width:46px;border-radius:14px;padding:0 6px}\n .sign-controls button+button{margin-left:6px}\n}\n@media(max-width:490px){\n .sign-copy{padding-left:10px}\n #sign-caption{font-size:17px;margin:6px 0 9px}\n #sign-step,#sign-gloss,#voice-status{font-size:13px}\n #sign-note{font-size:11px;margin-top:6px}\n .sign-controls button{font-size:14px}\n .sign-controls button svg{width:18px}\n .sign-controls button span{margin-left:4px}\n}\n@media(max-width:380px){\n #sign-panel.with-presenter .sign-main{min-height:222px}\n #sign-caption{font-size:16px}\n #sign-repeat{flex:0}#sign-repeat span{display:none}\n header{padding-left:9px;padding-right:9px}\n}\n@media(max-height:580px){\n #sign-panel{bottom:4px;padding:6px 9px;max-width:690px;border-radius:16px}\n #sign-portrait{max-width:27vh}\n #sign-panel.with-presenter #sign-portrait{max-width:23.5vh}\n #sign-panel.with-presenter .sign-main{min-height:120px}\n #sign-toggle{height:37px;font-size:13px;padding:0 8px}\n #headline{left:19%;width:48%}\n #find{font-size:0;padding:0;min-width:38px}#find svg{margin:0}\n .sign-copy{padding:0 5px 0 13px}\n #sign-caption{margin:4px 0;font-size:16px}\n #sign-step,#sign-gloss,#sign-note,#voice-status{font-size:12px;margin:0}\n .sign-controls{margin-top:4px}.sign-controls button{height:40px}\n}\n@media(max-width:690px) and (max-height:580px){\n #headline{left:10%;width:60%}#sign-toggle svg{display:none}#sign-toggle{padding:0 5px;margin-right:4px}\n}\n";
     root.appendChild(style);
     return createMech(root,data,restoreMap);
   }
-  playRoute = (onReturn=null) => {
+  playRoute = () => {
     if (!activeRoute || phase!=='map') return;
     const from = cutMotion?.view ?? camera;
     finishCut();
     pointerRequest = null;
     phase='starting';
     showingRoute=true;
-    prepareMap=onReturn;
     host.hidden=false;
     function failed(error) {
       console.warn('3D route unavailable', error);
@@ -5073,6 +5245,7 @@ if (Element.prototype.attachShadow) {
   function noteUse() {
     lastUse = performance.now();
   }
+  document.addEventListener("mapreturned", noteUse);
   function checkIdle() {
     if (!screen.hidden) return;
     const remaining = idleMs - (performance.now() - lastUse);
@@ -5094,13 +5267,7 @@ if (Element.prototype.attachShadow) {
     screen.focus({preventScroll:true});
     mapRoot.setAttribute("aria-hidden", "true");
     mapRoot.style.visibility = "hidden";
-    setZonePanel(false);
-    zoneSearch.value = "";
-    zonePanel.querySelector(".zone-results").scrollTop = 0;
-    if (activeRoute) clearRoute();
-    setFloor(startLevel);
-    selectZone(null);
-    setView(initialView);
+    resetVisitorMap();
   }
   function wake() {
     if (screen.hidden) return false;
